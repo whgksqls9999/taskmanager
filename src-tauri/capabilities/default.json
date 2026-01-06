@@ -5,12 +5,48 @@
 	"windows": ["main"],
 	"permissions": [
 		"core:default",
+		"core:window:allow-destroy",
 		"opener:default",
 		"fs:default",
-		"fs:allow-read-text-file",
-		"fs:allow-write-text-file",
-		"fs:allow-exists",
-		"fs:allow-mkdir",
-		"fs:scope-appdata"
+		{
+			"identifier": "fs:allow-read-text-file",
+			"allow": [
+				{
+					"path": "data/**"
+				}
+			]
+		},
+		{
+			"identifier": "fs:allow-write-text-file",
+			"allow": [
+				{
+					"path": "data/**"
+				}
+			]
+		},
+		{
+			"identifier": "fs:allow-exists",
+			"allow": [
+				{
+					"path": "data"
+				},
+				{
+					"path": "data/**"
+				}
+			]
+		},
+		{
+			"identifier": "fs:allow-mkdir",
+			"allow": [
+				{
+					"path": "data"
+				},
+				{
+					"path": "data/**"
+				}
+			]
+		},
+		"fs:scope-appdata",
+		"fs:scope-app"
 	]
 }
