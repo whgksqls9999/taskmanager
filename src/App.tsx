@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
 	TaskList,
 	ParentTask,
@@ -10,6 +10,7 @@ import { loadTaskLists, saveTaskLists } from './storage';
 import { HistoryPage } from './HistoryPage';
 import { GanttPage } from './GanttPage';
 import { formatTime } from './utils';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import './App.css';
 
 // 상위 Task 상태별 색상
@@ -33,18 +34,30 @@ const subTaskStatusConfig: Record<
 	DONE: { label: '완료', color: '#6366f1', bgColor: '#e0e7ff' },
 };
 
-// 생성 폼 컴포넌트
+// 생성/수정 폼 컴포넌트
 function CreateForm({
 	type,
 	onSubmit,
 	onCancel,
+	initialData,
 }: {
 	type: 'list' | 'task' | 'subtask';
 	onSubmit: (data: { title: string; description?: string }) => void;
 	onCancel: () => void;
+	initialData?: { title: string; description?: string };
 }) {
-	const [title, setTitle] = useState('');
-	const [description, setDescription] = useState('');
+	const [title, setTitle] = useState(initialData?.title || '');
+	const [description, setDescription] = useState(
+		initialData?.description || ''
+	);
+
+	// initialData가 변경되면 폼 값 업데이트
+	useEffect(() => {
+		if (initialData) {
+			setTitle(initialData.title || '');
+			setDescription(initialData.description || '');
+		}
+	}, [initialData]);
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
@@ -53,8 +66,11 @@ function CreateForm({
 				title: title.trim(),
 				description: description.trim() || undefined,
 			});
-			setTitle('');
-			setDescription('');
+			if (!initialData) {
+				// 생성 모드일 때만 폼 초기화
+				setTitle('');
+				setDescription('');
+			}
 		}
 	};
 
@@ -62,17 +78,17 @@ function CreateForm({
 		list: {
 			title: '목록 제목',
 			description: '목록 설명',
-			button: '목록 생성',
+			button: initialData ? '목록 수정' : '목록 생성',
 		},
 		task: {
 			title: '작업 제목',
 			description: '작업 설명',
-			button: '작업 생성',
+			button: initialData ? '작업 수정' : '작업 생성',
 		},
 		subtask: {
 			title: '하위 작업 제목',
 			description: '하위 작업 설명',
-			button: '하위 작업 생성',
+			button: initialData ? '하위 작업 수정' : '하위 작업 생성',
 		},
 	};
 
@@ -123,6 +139,7 @@ function SubTaskItem({
 	onPause,
 	onResume,
 	onDone,
+	onUpdate,
 	currentElapsedTime,
 }: {
 	subTask: SubTask;
@@ -130,8 +147,10 @@ function SubTaskItem({
 	onPause: () => void;
 	onResume: () => void;
 	onDone: () => void;
+	onUpdate?: (data: { title: string; description?: string }) => void;
 	currentElapsedTime: number;
 }) {
+	const [showEdit, setShowEdit] = useState(false);
 	const status = subTaskStatusConfig[subTask.status];
 	const displayTime =
 		subTask.status === 'RUNNING'
@@ -140,78 +159,121 @@ function SubTaskItem({
 
 	return (
 		<div className='subtask-item'>
-			<div className='subtask-header'>
-				<h4 className='subtask-title'>{subTask.title}</h4>
-				<div className='subtask-controls'>
-					<span className='time-display'>
-						{formatTime(displayTime)}
-					</span>
-					<span
-						className='status-badge'
-						style={{
-							color: status.color,
-							backgroundColor: status.bgColor,
+			{showEdit && onUpdate ? (
+				<div className='create-form-container'>
+					<CreateForm
+						type='subtask'
+						initialData={{
+							title: subTask.title,
+							description: subTask.description,
 						}}
-					>
-						{status.label}
-					</span>
+						onSubmit={(data) => {
+							onUpdate(data);
+							setShowEdit(false);
+						}}
+						onCancel={() => setShowEdit(false)}
+					/>
 				</div>
-			</div>
-			{subTask.description && (
-				<p className='subtask-description'>{subTask.description}</p>
-			)}
-			<div className='subtask-actions'>
-				{subTask.status === 'PLANNED' && (
-					<button className='btn btn-start' onClick={onStart}>
-						시작
-					</button>
-				)}
-				{subTask.status === 'RUNNING' && (
-					<>
-						<button className='btn btn-pause' onClick={onPause}>
-							일시정지
-						</button>
-						<button className='btn btn-done' onClick={onDone}>
-							완료
-						</button>
-					</>
-				)}
-				{subTask.status === 'PAUSED' && (
-					<>
-						<button className='btn btn-resume' onClick={onResume}>
-							재개
-						</button>
-						<button className='btn btn-done' onClick={onDone}>
-							완료
-						</button>
-					</>
-				)}
-				{subTask.status === 'DONE' && (
-					<span className='done-indicator'>✓ 완료됨</span>
-				)}
-			</div>
-			{subTask.logs.length > 0 && (
-				<div className='subtask-logs'>
-					<details>
-						<summary>로그 보기 ({subTask.logs.length}개)</summary>
-						<ul>
-							{subTask.logs.map((log, idx) => (
-								<li key={idx}>
-									{log.type} -{' '}
-									{new Date(log.timestamp).toLocaleString(
-										'ko-KR'
-									)}
-									{log.reason &&
-										` (${
-											log.reason === 'USER'
-												? '수동'
-												: '자동'
-										})`}
-								</li>
-							))}
-						</ul>
-					</details>
-				</div>
+			) : (
+				<>
+					<div className='subtask-header'>
+						<h4 className='subtask-title'>{subTask.title}</h4>
+						<div className='subtask-controls'>
+							<span className='time-display'>
+								{formatTime(displayTime)}
+							</span>
+							<span
+								className='status-badge'
+								style={{
+									color: status.color,
+									backgroundColor: status.bgColor,
+								}}
+							>
+								{status.label}
+							</span>
+							{onUpdate && (
+								<button
+									className='btn btn-small btn-secondary'
+									onClick={() => setShowEdit(true)}
+								>
+									수정
+								</button>
+							)}
+						</div>
+					</div>
+					{subTask.description && (
+						<p className='subtask-description'>
+							{subTask.description}
+						</p>
+					)}
+					<div className='subtask-actions'>
+						{subTask.status === 'PLANNED' && (
+							<button className='btn btn-start' onClick={onStart}>
+								시작
+							</button>
+						)}
+						{subTask.status === 'RUNNING' && (
+							<>
+								<button
+									className='btn btn-pause'
+									onClick={onPause}
+								>
+									일시정지
+								</button>
+								<button
+									className='btn btn-done'
+									onClick={onDone}
+								>
+									완료
+								</button>
+							</>
+						)}
+						{subTask.status === 'PAUSED' && (
+							<>
+								<button
+									className='btn btn-resume'
+									onClick={onResume}
+								>
+									재개
+								</button>
+								<button
+									className='btn btn-done'
+									onClick={onDone}
+								>
+									완료
+								</button>
+							</>
+						)}
+						{subTask.status === 'DONE' && (
+							<span className='done-indicator'>✓ 완료됨</span>
+						)}
+					</div>
+					{subTask.logs.length > 0 && (
+						<div className='subtask-logs'>
+							<details>
+								<summary>
+									로그 보기 ({subTask.logs.length}개)
+								</summary>
+								<ul>
+									{subTask.logs.map((log, idx) => (
+										<li key={idx}>
+											{log.type} -{' '}
+											{new Date(
+												log.timestamp
+											).toLocaleString('ko-KR')}
+											{log.reason &&
+												` (${
+													log.reason === 'USER'
+														? '수동'
+														: '자동'
+												})`}
+										</li>
+									))}
+								</ul>
+							</details>
+						</div>
+					)}
+				</>
 			)}
 		</div>
 	);
@@ -223,6 +285,8 @@ function TaskCard({
 	listId,
 	onSubTaskAction,
 	onCreateSubTask,
+	onUpdateTask,
+	onUpdateSubTask,
 	currentElapsedTimes,
 }: {
 	task: ParentTask;
@@ -238,10 +302,22 @@ function TaskCard({
 		taskId: string,
 		data: { title: string; description?: string }
 	) => void;
+	onUpdateTask: (
+		listId: string,
+		taskId: string,
+		data: { title: string; description?: string }
+	) => void;
+	onUpdateSubTask: (
+		listId: string,
+		taskId: string,
+		subTaskId: string,
+		data: { title: string; description?: string }
+	) => void;
 	currentElapsedTimes: Record<string, number>;
 }) {
 	const [isExpanded, setIsExpanded] = useState(true);
 	const [showCreateSubTask, setShowCreateSubTask] = useState(false);
+	const [showEditTask, setShowEditTask] = useState(false);
 	const status = parentStatusConfig[task.status];
 
 	// 하위 작업 상태 통계
@@ -283,6 +359,15 @@ function TaskCard({
 							{task.startDate && `시작: ${task.startDate}`}
 							{task.endDate && ` / 종료: ${task.endDate}`}
 						</span>
+						<button
+							className='btn btn-small btn-secondary'
+							onClick={(e) => {
+								e.stopPropagation();
+								setShowEditTask(!showEditTask);
+							}}
+						>
+							수정
+						</button>
 						<span className='expand-icon'>
 							{isExpanded ? '▼' : '▶'}
 						</span>
@@ -318,6 +403,22 @@ function TaskCard({
 
 			{isExpanded && (
 				<div className='subtasks-container'>
+					{showEditTask && (
+						<div className='create-form-container'>
+							<CreateForm
+								type='task'
+								initialData={{
+									title: task.title,
+									description: task.description,
+								}}
+								onSubmit={(data) => {
+									onUpdateTask(listId, task.id, data);
+									setShowEditTask(false);
+								}}
+								onCancel={() => setShowEditTask(false)}
+							/>
+						</div>
+					)}
 					<div className='subtasks-header'>
 						<h3 className='subtasks-title'>하위 작업</h3>
 						<button
@@ -380,6 +481,14 @@ function TaskCard({
 											'DONE'
 										)
 									}
+									onUpdate={(data) =>
+										onUpdateSubTask(
+											listId,
+											task.id,
+											subTask.id,
+											data
+										)
+									}
 									currentElapsedTime={
 										currentElapsedTimes[subTask.id] ||
 										subTask.totalElapsedTime
@@ -402,6 +511,9 @@ function ListSection({
 	onSubTaskAction,
 	onCreateTask,
 	onCreateSubTask,
+	onUpdateList,
+	onUpdateTask,
+	onUpdateSubTask,
 	currentElapsedTimes,
 }: {
 	list: TaskList;
@@ -420,10 +532,26 @@ function ListSection({
 		taskId: string,
 		data: { title: string; description?: string }
 	) => void;
+	onUpdateList: (
+		listId: string,
+		data: { title: string; description?: string }
+	) => void;
+	onUpdateTask: (
+		listId: string,
+		taskId: string,
+		data: { title: string; description?: string }
+	) => void;
+	onUpdateSubTask: (
+		listId: string,
+		taskId: string,
+		subTaskId: string,
+		data: { title: string; description?: string }
+	) => void;
 	currentElapsedTimes: Record<string, number>;
 }) {
 	const [isExpanded, setIsExpanded] = useState(true);
 	const [showCreateTask, setShowCreateTask] = useState(false);
+	const [showEditList, setShowEditList] = useState(false);
 
 	return (
 		<div className='list-section'>
@@ -437,6 +565,15 @@ function ListSection({
 						<span className='list-count'>
 							작업 {list.tasks.length}개
 						</span>
+						<button
+							className='btn btn-small btn-secondary'
+							onClick={(e) => {
+								e.stopPropagation();
+								setShowEditList(!showEditList);
+							}}
+						>
+							수정
+						</button>
 						<span className='expand-icon'>
 							{isExpanded ? '▼' : '▶'}
 						</span>
@@ -449,6 +586,22 @@ function ListSection({
 
 			{isExpanded && (
 				<div className='list-content'>
+					{showEditList && (
+						<div className='create-form-container'>
+							<CreateForm
+								type='list'
+								initialData={{
+									title: list.title,
+									description: list.description,
+								}}
+								onSubmit={(data) => {
+									onUpdateList(list.id, data);
+									setShowEditList(false);
+								}}
+								onCancel={() => setShowEditList(false)}
+							/>
+						</div>
+					)}
 					<div className='list-actions'>
 						<button
 							className='btn btn-primary'
@@ -478,6 +631,8 @@ function ListSection({
 									listId={list.id}
 									onSubTaskAction={onSubTaskAction}
 									onCreateSubTask={onCreateSubTask}
+									onUpdateTask={onUpdateTask}
+									onUpdateSubTask={onUpdateSubTask}
 									currentElapsedTimes={currentElapsedTimes}
 								/>
 							))
@@ -506,6 +661,9 @@ function MainPage({
 	handleCreateTask,
 	handleCreateSubTask,
 	handleSubTaskAction,
+	handleUpdateList,
+	handleUpdateTask,
+	handleUpdateSubTask,
 }: {
 	lists: TaskList[];
 	setLists: React.Dispatch<React.SetStateAction<TaskList[]>>;
@@ -534,6 +692,21 @@ function MainPage({
 		taskId: string,
 		subTaskId: string,
 		action: 'START' | 'PAUSE' | 'RESUME' | 'DONE'
+	) => void;
+	handleUpdateList: (
+		listId: string,
+		data: { title: string; description?: string }
+	) => void;
+	handleUpdateTask: (
+		listId: string,
+		taskId: string,
+		data: { title: string; description?: string }
+	) => void;
+	handleUpdateSubTask: (
+		listId: string,
+		taskId: string,
+		subTaskId: string,
+		data: { title: string; description?: string }
 	) => void;
 }) {
 	const [showCreateList, setShowCreateList] = useState(false);
@@ -603,6 +776,9 @@ function MainPage({
 							onSubTaskAction={onHandleSubTaskAction}
 							onCreateTask={handleCreateTask}
 							onCreateSubTask={handleCreateSubTask}
+							onUpdateList={handleUpdateList}
+							onUpdateTask={handleUpdateTask}
+							onUpdateSubTask={handleUpdateSubTask}
 							currentElapsedTimes={currentElapsedTimes}
 						/>
 					))
@@ -627,6 +803,12 @@ function App() {
 	>('main');
 	const [isLoading, setIsLoading] = useState(true);
 
+	// 최신 lists 상태를 참조하기 위한 ref
+	const listsRef = useRef<TaskList[]>([]);
+	useEffect(() => {
+		listsRef.current = lists;
+	}, [lists]);
+
 	// 초기 데이터 로드
 	useEffect(() => {
 		const loadData = async () => {
@@ -642,14 +824,110 @@ function App() {
 		loadData();
 	}, []);
 
+	// 실행 중인 작업들을 자동으로 PAUSED로 변경하는 함수
+	const pauseAllRunningTasks = useCallback(
+		(currentLists: TaskList[]): TaskList[] => {
+			const now = Date.now();
+			return currentLists.map((list) => ({
+				...list,
+				tasks: list.tasks.map((task) => ({
+					...task,
+					subTasks: task.subTasks.map((subTask) => {
+						if (
+							subTask.status === 'RUNNING' &&
+							subTask.lastStartTime
+						) {
+							const elapsed = now - subTask.lastStartTime;
+							return {
+								...subTask,
+								status: 'PAUSED' as SubTaskStatus,
+								totalElapsedTime:
+									subTask.totalElapsedTime + elapsed,
+								lastStartTime: undefined,
+								logs: [
+									...subTask.logs,
+									{
+										taskId: subTask.id,
+										type: 'PAUSE' as LogEventType,
+										timestamp: now,
+										reason: 'AUTO' as const,
+									},
+								],
+							};
+						}
+						return subTask;
+					}),
+					updatedAt: new Date().toISOString(),
+				})),
+				updatedAt: new Date().toISOString(),
+			}));
+		},
+		[]
+	);
+
 	// lists가 변경될 때마다 파일에 저장 (초기 로드 후에만)
 	useEffect(() => {
 		if (!isLoading) {
 			saveTaskLists(lists).catch((error) => {
 				console.error('데이터 저장 실패:', error);
+				// 저장 실패 시 사용자에게 알림 (콘솔에만 표시)
 			});
 		}
 	}, [lists, isLoading]);
+
+	// 앱 종료 시 실행 중인 작업들을 PAUSED로 변경하고 저장
+	useEffect(() => {
+		const handleBeforeUnload = async () => {
+			// 최신 lists 상태 사용
+			const currentLists = listsRef.current;
+			const runningTasks = currentLists.flatMap((list) =>
+				list.tasks.flatMap((task) =>
+					task.subTasks.filter(
+						(subTask) => subTask.status === 'RUNNING'
+					)
+				)
+			);
+
+			if (runningTasks.length > 0) {
+				// 실행 중인 작업이 있으면 PAUSED로 변경
+				const pausedLists = pauseAllRunningTasks(currentLists);
+				try {
+					await saveTaskLists(pausedLists);
+					console.log(
+						`앱 종료 시 ${runningTasks.length}개의 실행 중인 작업을 PAUSED로 변경하고 저장했습니다.`
+					);
+				} catch (error) {
+					console.error('앱 종료 시 데이터 저장 실패:', error);
+				}
+			}
+		};
+
+		// 브라우저 beforeunload 이벤트
+		window.addEventListener('beforeunload', handleBeforeUnload);
+
+		// Tauri window close 이벤트
+		const setupTauriCloseHandler = async () => {
+			try {
+				const appWindow = getCurrentWindow();
+				appWindow.onCloseRequested(async () => {
+					// 비동기 작업을 위해 창 닫기 지연
+					await handleBeforeUnload();
+					// 이벤트를 처리한 후 창이 닫히도록 함 (preventDefault 호출 안 함)
+				});
+			} catch (error) {
+				// Tauri API가 사용 불가능한 경우 (개발 모드 등) 무시
+				console.log(
+					'Tauri window close handler 설정 실패 (개발 모드일 수 있음):',
+					error
+				);
+			}
+		};
+		setupTauriCloseHandler();
+
+		return () => {
+			window.removeEventListener('beforeunload', handleBeforeUnload);
+		};
+	}, [pauseAllRunningTasks]);
 
 	// 현재 실행 중인 모든 하위 Task 찾기
 	const getRunningSubTasks = useCallback(() => {
@@ -773,6 +1051,100 @@ function App() {
 												...task.subTasks,
 												newSubTask,
 											],
+											updatedAt: new Date().toISOString(),
+									  }
+									: task
+							),
+							updatedAt: new Date().toISOString(),
+					  }
+					: list
+			);
+			setLists(updatedLists);
+			await saveTaskLists(updatedLists);
+		},
+		[lists]
+	);
+
+	// 목록 수정
+	const handleUpdateList = useCallback(
+		async (
+			listId: string,
+			data: { title: string; description?: string }
+		) => {
+			const updatedLists = lists.map((list) =>
+				list.id === listId
+					? {
+							...list,
+							title: data.title,
+							description: data.description,
+							updatedAt: new Date().toISOString(),
+					  }
+					: list
+			);
+			setLists(updatedLists);
+			await saveTaskLists(updatedLists);
+		},
+		[lists]
+	);
+
+	// 작업 수정
+	const handleUpdateTask = useCallback(
+		async (
+			listId: string,
+			taskId: string,
+			data: { title: string; description?: string }
+		) => {
+			const updatedLists = lists.map((list) =>
+				list.id === listId
+					? {
+							...list,
+							tasks: list.tasks.map((task) =>
+								task.id === taskId
+									? {
+											...task,
+											title: data.title,
+											description: data.description,
+											updatedAt: new Date().toISOString(),
+									  }
+									: task
+							),
+							updatedAt: new Date().toISOString(),
+					  }
+					: list
+			);
+			setLists(updatedLists);
+			await saveTaskLists(updatedLists);
+		},
+		[lists]
+	);
+
+	// 하위 작업 수정
+	const handleUpdateSubTask = useCallback(
+		async (
+			listId: string,
+			taskId: string,
+			subTaskId: string,
+			data: { title: string; description?: string }
+		) => {
+			const updatedLists = lists.map((list) =>
+				list.id === listId
+					? {
+							...list,
+							tasks: list.tasks.map((task) =>
+								task.id === taskId
+									? {
+											...task,
+											subTasks: task.subTasks.map(
+												(subTask) =>
+													subTask.id === subTaskId
+														? {
+																...subTask,
+																title: data.title,
+																description:
+																	data.description,
+														  }
+														: subTask
+											),
 											updatedAt: new Date().toISOString(),
 									  }
 									: task
@@ -1020,6 +1392,9 @@ function App() {
 				handleCreateTask={handleCreateTask}
 				handleCreateSubTask={handleCreateSubTask}
 				handleSubTaskAction={handleSubTaskAction}
+				handleUpdateList={handleUpdateList}
+				handleUpdateTask={handleUpdateTask}
+				handleUpdateSubTask={handleUpdateSubTask}
 			/>
 			<div className='page-navigation'>
 				<button
